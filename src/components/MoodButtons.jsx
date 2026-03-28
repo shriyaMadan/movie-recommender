@@ -1,6 +1,18 @@
 function MoodButtons({ moods, activeMood, onSelectMood }) {
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap gap-3">
+      <button
+        type="button"
+        onClick={() => onSelectMood('')}
+        className={`rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.24em] transition sm:text-sm ${
+          !activeMood
+            ? 'border-slate-100 bg-slate-100 text-slate-950'
+            : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/20 hover:text-white'
+        }`}
+      >
+        All moods
+      </button>
+
       {moods.map((mood) => {
         const isActive = activeMood === mood.key
 
@@ -9,10 +21,10 @@ function MoodButtons({ moods, activeMood, onSelectMood }) {
             key={mood.key}
             type="button"
             onClick={() => onSelectMood(mood.key)}
-            className={`rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-wide transition sm:text-sm ${
+            className={`rounded-full border px-4 py-2 text-xs font-semibold uppercase tracking-[0.24em] transition sm:text-sm ${
               isActive
-                ? 'border-brand-400 bg-brand-500/20 text-brand-400'
-                : 'border-slate-600 bg-slate-800/80 text-slate-300 hover:border-slate-400 hover:text-white'
+                ? 'border-slate-100 bg-slate-100 text-slate-950'
+                : 'border-white/10 bg-white/5 text-slate-300 hover:border-white/20 hover:text-white'
             }`}
           >
             {mood.label}

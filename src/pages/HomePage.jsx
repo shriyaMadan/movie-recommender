@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import FilterBar from '../components/FilterBar'
 import MoodButtons from '../components/MoodButtons'
 import MovieCard from '../components/MovieCard'
 import MovieGrid from '../components/MovieGrid'
@@ -8,337 +9,176 @@ import SectionHeader from '../components/SectionHeader'
 import StateMessage from '../components/StateMessage'
 import { MOOD_OPTIONS } from '../constants/moods'
 import useDebounce from '../hooks/useDebounce'
-import { discoverByGenre, fetchMovieDetails, searchMovies } from '../services/tmdb'
-import { formatRuntime, getPosterUrl, getReleaseYear, toRating } from '../utils/movie'
+import { discoverByGenre, fetchMovieDetailsBundle, fetchMovieProviders, fetchTrendingMovies, searchMovies } from '../services/tmdb'
+import { formatRuntime, formatVoteCount, getPosterUrl, getProviderNames, getReleaseYear, getTrailer, toRating } from '../utils/movie'
+
+const SAVED_KEY = 'cine-luxe-saved'
+const RECENT_KEY = 'cine-luxe-recent'
+const readStore = (key) => JSON.parse(window.localStorage.getItem(key) || '[]')
+const writeStore = (key, value) => window.localStorage.setItem(key, JSON.stringify(value))
+const matchYear = (movie, value) => {
+  const year = Number(getReleaseYear(movie?.release_date))
+  return value === 'all' || (value === '2020s' && year >= 2020) || (value === '2010s' && year >= 2010 && year < 2020) || (value === '2000s' && year >= 2000 && year < 2010) || (value === '1990s' && year >= 1990 && year < 2000)
+}
+const matchRuntime = (movie, value) => value === 'all' || typeof movie?.runtime !== 'number' || (value === 'short' && movie.runtime < 100) || (value === 'standard' && movie.runtime >= 100 && movie.runtime <= 140) || (value === 'epic' && movie.runtime > 140)
 
 function HomePage() {
   const [query, setQuery] = useState('')
   const [activeMood, setActiveMood] = useState('')
-  const [movies, setMovies] = useState([])
-  const [isLoading, setIsLoading] = useState(false)
-  const [error, setError] = useState('')
+  const [searchList, setSearchList] = useState([])
+  const [trending, setTrending] = useState([])
+  const [moodList, setMoodList] = useState([])
+  const [providerMap, setProviderMap] = useState({})
+  const [sortBy, setSortBy] = useState('match')
+  const [minRating, setMinRating] = useState('all')
+  const [yearFilter, setYearFilter] = useState('all')
+  const [runtimeFilter, setRuntimeFilter] = useState('all')
+  const [providerFilter, setProviderFilter] = useState('all')
+  const [savedOnly, setSavedOnly] = useState(false)
+  const [savedMovies, setSavedMovies] = useState(() => readStore(SAVED_KEY))
+  const [recentMovies, setRecentMovies] = useState(() => readStore(RECENT_KEY))
   const [selectedMovie, setSelectedMovie] = useState(null)
-  const [movieDetails, setMovieDetails] = useState(null)
-  const [isDetailsLoading, setIsDetailsLoading] = useState(false)
-  const [detailsError, setDetailsError] = useState('')
-  const [moodMovies, setMoodMovies] = useState([])
-  const [isMoodLoading, setIsMoodLoading] = useState(false)
-  const [moodError, setMoodError] = useState('')
+  const [details, setDetails] = useState(null)
+  const [loading, setLoading] = useState(false)
+  const [detailsLoading, setDetailsLoading] = useState(false)
+  const [error, setError] = useState('')
+  const debouncedQuery = useDebounce(query.trim(), 450)
 
-  const debouncedQuery = useDebounce(query.trim(), 500)
+  useEffect(() => writeStore(SAVED_KEY, savedMovies), [savedMovies])
+  useEffect(() => writeStore(RECENT_KEY, recentMovies), [recentMovies])
 
   useEffect(() => {
-    if (!debouncedQuery) {
-      setMovies([])
-      setError('')
-      setIsLoading(false)
-      return
-    }
+    fetchTrendingMovies().then((data) => setTrending(data?.results ?? [])).catch((e) => setError(e.message))
+  }, [])
 
-    let cancelled = false
-
-    async function runSearch() {
-      try {
-        setIsLoading(true)
-        setError('')
-
-        const data = await searchMovies(debouncedQuery)
-
-        if (!cancelled) {
-          setMovies(data?.results ?? [])
-        }
-      } catch (requestError) {
-        if (!cancelled) {
-          setError(requestError.message || 'Failed to search movies.')
-          setMovies([])
-        }
-      } finally {
-        if (!cancelled) {
-          setIsLoading(false)
-        }
-      }
-    }
-
-    runSearch()
-
-    return () => {
-      cancelled = true
-    }
+  useEffect(() => {
+    if (!debouncedQuery) return void setSearchList([])
+    setLoading(true)
+    searchMovies(debouncedQuery)
+      .then((data) => setSearchList(data?.results ?? []))
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false))
   }, [debouncedQuery])
 
   useEffect(() => {
-    if (!selectedMovie?.id) {
-      setMovieDetails(null)
-      setIsDetailsLoading(false)
-      setDetailsError('')
-      return
-    }
-
-    let cancelled = false
-
-    async function runDetailsFetch() {
-      try {
-        setIsDetailsLoading(true)
-        setDetailsError('')
-
-        const data = await fetchMovieDetails(selectedMovie.id)
-
-        if (!cancelled) {
-          setMovieDetails(data)
-        }
-      } catch (requestError) {
-        if (!cancelled) {
-          setDetailsError(requestError.message || 'Failed to fetch movie details.')
-          setMovieDetails(null)
-        }
-      } finally {
-        if (!cancelled) {
-          setIsDetailsLoading(false)
-        }
-      }
-    }
-
-    runDetailsFetch()
-
-    return () => {
-      cancelled = true
-    }
-  }, [selectedMovie])
-
-  useEffect(() => {
-    if (!activeMood) {
-      setMoodMovies([])
-      setMoodError('')
-      setIsMoodLoading(false)
-      return
-    }
-
-    const selectedMoodConfig = MOOD_OPTIONS.find((mood) => mood.key === activeMood)
-
-    if (!selectedMoodConfig) {
-      setMoodMovies([])
-      setMoodError('')
-      setIsMoodLoading(false)
-      return
-    }
-
-    let cancelled = false
-
-    async function runMoodDiscover() {
-      try {
-        setIsMoodLoading(true)
-        setMoodError('')
-
-        const data = await discoverByGenre(selectedMoodConfig.genres)
-
-        if (!cancelled) {
-          setMoodMovies(data?.results ?? [])
-        }
-      } catch (requestError) {
-        if (!cancelled) {
-          setMoodError(requestError.message || 'Failed to load mood picks.')
-          setMoodMovies([])
-        }
-      } finally {
-        if (!cancelled) {
-          setIsMoodLoading(false)
-        }
-      }
-    }
-
-    runMoodDiscover()
-
-    return () => {
-      cancelled = true
-    }
+    if (!activeMood) return void setMoodList([])
+    const mood = MOOD_OPTIONS.find((item) => item.key === activeMood)
+    if (!mood) return
+    setLoading(true)
+    discoverByGenre(mood.genres)
+      .then((data) => setMoodList(data?.results ?? []))
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false))
   }, [activeMood])
 
-  const handleSearchSubmit = (event) => {
-    event.preventDefault()
+  useEffect(() => {
+    if (!selectedMovie?.id) return void setDetails(null)
+    setDetailsLoading(true)
+    fetchMovieDetailsBundle(selectedMovie.id)
+      .then(setDetails)
+      .catch((e) => setError(e.message))
+      .finally(() => setDetailsLoading(false))
+  }, [selectedMovie])
 
-    const trimmed = query.trim()
-    if (trimmed !== query) {
-      setQuery(trimmed)
-    }
-  }
+  const sourceMovies = useMemo(() => {
+    if (savedOnly) return savedMovies
+    if (debouncedQuery) return searchList
+    if (activeMood) return moodList
+    return trending
+  }, [activeMood, debouncedQuery, moodList, savedMovies, savedOnly, searchList, trending])
 
-  const handleSelectMovie = (movie) => {
+  useEffect(() => {
+    Promise.allSettled(sourceMovies.slice(0, 12).map(async (movie) => [movie.id, await fetchMovieProviders(movie.id)]))
+      .then((results) => setProviderMap((current) => results.reduce((next, result) => {
+        if (result.status === 'fulfilled') next[result.value[0]] = result.value[1]
+        return next
+      }, { ...current })))
+  }, [sourceMovies])
+
+  const providerOptions = useMemo(() => [...new Map(sourceMovies.flatMap((movie) => getProviderNames(providerMap[movie.id])).map((item) => [item.provider_id, item])).values()], [providerMap, sourceMovies])
+  const movies = useMemo(() => {
+    const list = sourceMovies.filter((movie) => (providerFilter === 'all' || getProviderNames(providerMap[movie.id]).some((item) => String(item.provider_id) === providerFilter)) && (minRating === 'all' || (movie.vote_average ?? 0) >= Number(minRating)) && matchYear(movie, yearFilter) && matchRuntime(movie, runtimeFilter))
+    if (sortBy === 'rating') list.sort((a, b) => (b.vote_average ?? 0) - (a.vote_average ?? 0))
+    if (sortBy === 'newest') list.sort((a, b) => new Date(b.release_date || 0) - new Date(a.release_date || 0))
+    if (sortBy === 'oldest') list.sort((a, b) => new Date(a.release_date || 0) - new Date(b.release_date || 0))
+    if (sortBy === 'title') list.sort((a, b) => (a.title || '').localeCompare(b.title || ''))
+    if (sortBy === 'popularity') list.sort((a, b) => (b.popularity ?? 0) - (a.popularity ?? 0))
+    return list
+  }, [minRating, providerFilter, providerMap, runtimeFilter, sortBy, sourceMovies, yearFilter])
+
+  const openMovie = (movie) => {
     setSelectedMovie(movie)
+    setRecentMovies((current) => [movie, ...current.filter((item) => item.id !== movie.id)].slice(0, 5))
   }
 
-  const handleCloseModal = () => {
-    setSelectedMovie(null)
+  const toggleSave = (movie) => {
+    setSavedMovies((current) => current.some((item) => item.id === movie.id) ? current.filter((item) => item.id !== movie.id) : [movie, ...current].slice(0, 20))
   }
 
-  const details = movieDetails ?? selectedMovie
-  const detailsPosterUrl = getPosterUrl(details?.poster_path)
-  const activeMoodConfig = MOOD_OPTIONS.find((mood) => mood.key === activeMood)
+  const movieDetails = details ?? selectedMovie
+  const trailer = getTrailer(movieDetails?.videos)
+  const detailProviders = getProviderNames(movieDetails?.watchProviders).slice(0, 8)
 
   return (
-    <main className="mx-auto min-h-screen w-full max-w-7xl px-4 py-10 sm:px-6 lg:px-10">
-      <section className="rounded-3xl border border-slate-700/70 bg-slate-900/70 p-6 shadow-2xl backdrop-blur md:p-10">
-        <SectionHeader
-          title="CineMood Recommender"
-          subtitle="Hackathon-ready structure complete. Next, we’ll wire TMDb search, details, and recommendations."
-        />
-
-        <div className="mt-6 space-y-5">
-          <SearchBar
-            query={query}
-            onQueryChange={setQuery}
-            onSubmit={handleSearchSubmit}
-            isLoading={isLoading}
-          />
-
-          <MoodButtons
-            moods={MOOD_OPTIONS}
-            activeMood={activeMood}
-            onSelectMood={setActiveMood}
-          />
-
-          {!debouncedQuery && (
-            <StateMessage
-              title="Search movies to get started"
-              message="Type a title like Interstellar, Inception, or Titanic. Click any card to view detailed info in a modal."
-            />
-          )}
-
-          {error && (
-            <StateMessage
-              title="Search failed"
-              message={error}
-            />
-          )}
-
-          {!isLoading && debouncedQuery && !error && movies.length === 0 && (
-            <StateMessage
-              title="No results found"
-              message={`No movies matched “${debouncedQuery}”. Try another title.`}
-            />
-          )}
-
-          {isLoading && (
-            <StateMessage
-              title="Searching TMDb"
-              message="Finding matching movies..."
-            />
-          )}
-
-          {!isLoading && movies.length > 0 && (
-            <MovieGrid>
-              {movies.map((movie) => (
-                <MovieCard
-                  key={movie.id}
-                  movie={movie}
-                  onSelectMovie={handleSelectMovie}
-                />
-              ))}
-            </MovieGrid>
-          )}
-
-          {activeMoodConfig && (
-            <div className="space-y-4 pt-2">
-              <div className="flex flex-col gap-1">
-                <h3 className="text-lg font-semibold text-slate-100">
-                  {activeMoodConfig.label} Picks
-                </h3>
-                <p className="text-sm text-slate-400">{activeMoodConfig.description}</p>
-              </div>
-
-              {isMoodLoading && (
-                <StateMessage
-                  title="Loading mood-based recommendations"
-                  message="Fetching curated picks from TMDb discover..."
-                />
-              )}
-
-              {!isMoodLoading && moodError && (
-                <StateMessage
-                  title="Could not load mood picks"
-                  message={moodError}
-                />
-              )}
-
-              {!isMoodLoading && !moodError && moodMovies.length === 0 && (
-                <StateMessage
-                  title="No mood picks right now"
-                  message="Try another mood button to explore different recommendations."
-                />
-              )}
-
-              {!isMoodLoading && !moodError && moodMovies.length > 0 && (
-                <MovieGrid>
-                  {moodMovies.slice(0, 10).map((movie) => (
-                    <MovieCard
-                      key={`mood-${movie.id}`}
-                      movie={movie}
-                      onSelectMovie={handleSelectMovie}
-                    />
-                  ))}
-                </MovieGrid>
-              )}
-            </div>
-          )}
+    <main className="mx-auto min-h-screen max-w-[1450px] px-4 py-6 sm:px-6 lg:px-8">
+      <section className="space-y-6 rounded-[40px] border border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.08),rgba(2,6,23,0.84))] p-6 shadow-[0_40px_120px_rgba(2,6,23,0.45)] backdrop-blur md:p-10">
+        <SectionHeader title="Simple, stylish movie discovery with streaming-aware search." subtitle="Search instantly, browse by mood, sort results cleanly, and open any title to see where it is available across major apps and storefronts." />
+        <SearchBar query={query} onQueryChange={setQuery} onSubmit={(e) => e.preventDefault()} onClear={() => setQuery('')} isLoading={loading} />
+        <MoodButtons moods={MOOD_OPTIONS} activeMood={activeMood} onSelectMood={setActiveMood} />
+        <FilterBar sortBy={sortBy} onSortByChange={setSortBy} minRating={minRating} onMinRatingChange={setMinRating} yearFilter={yearFilter} onYearFilterChange={setYearFilter} runtimeFilter={runtimeFilter} onRuntimeFilterChange={setRuntimeFilter} providerFilter={providerFilter} onProviderFilterChange={setProviderFilter} providerOptions={providerOptions} savedOnly={savedOnly} onSavedOnlyChange={setSavedOnly} />
+        <div className="grid gap-4 sm:grid-cols-3">
+          <StateMessage title="Results" message={`${movies.length} titles in the current lane`} />
+          <StateMessage title="Saved" message={`${savedMovies.length} movies in your watchlist`} />
+          <StateMessage title="Recent" message={`${recentMovies.length} recently opened titles`} />
         </div>
       </section>
 
-      <MovieModal isOpen={Boolean(selectedMovie)} onClose={handleCloseModal}>
-        {isDetailsLoading && (
-          <StateMessage
-            title="Loading details"
-            message="Fetching full movie details from TMDb..."
-          />
+      <section className="mt-8 space-y-5">
+        {error && <StateMessage title="TMDb error" message={error} />}
+        {!error && !loading && movies.length === 0 && <StateMessage title="No matches" message="Try a new search, another mood, or a different provider filter." />}
+        {movies.length > 0 && (
+          <MovieGrid>
+            {movies.map((movie, index) => (
+              <MovieCard key={movie.id} movie={movie} providers={providerMap[movie.id]} onSelectMovie={openMovie} onToggleSave={toggleSave} isSaved={savedMovies.some((item) => item.id === movie.id)} accentLabel={index === 0 ? 'Top Pick' : ''} />
+            ))}
+          </MovieGrid>
         )}
+      </section>
 
-        {!isDetailsLoading && detailsError && (
-          <StateMessage
-            title="Could not load details"
-            message={detailsError}
-          />
-        )}
+      {(savedMovies.length > 0 || recentMovies.length > 0) && (
+        <section className="mt-8 grid gap-6 lg:grid-cols-2">
+          {savedMovies.length > 0 && <StateMessage title="Saved Titles" message={savedMovies.slice(0, 4).map((movie) => movie.title).join(', ')} />}
+          {recentMovies.length > 0 && <StateMessage title="Recent Titles" message={recentMovies.slice(0, 4).map((movie) => movie.title).join(', ')} />}
+        </section>
+      )}
 
-        {!isDetailsLoading && !detailsError && details && (
-          <div className="grid gap-6 md:grid-cols-[220px_1fr]">
-            <div className="overflow-hidden rounded-xl border border-slate-700 bg-slate-800/80">
-              {detailsPosterUrl ? (
-                <img
-                  src={detailsPosterUrl}
-                  alt={details.title}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex min-h-64 items-center justify-center p-4 text-center text-sm text-slate-500">
-                  Poster not available
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-4">
-              <div>
-                <h3 className="text-2xl font-bold text-slate-100">{details.title}</h3>
-                <p className="mt-1 text-sm text-slate-400">
-                  {getReleaseYear(details.release_date)} • ⭐ {toRating(details.vote_average)} •{' '}
-                  {formatRuntime(details.runtime)}
-                </p>
+      <MovieModal isOpen={Boolean(selectedMovie)} onClose={() => setSelectedMovie(null)}>
+        {detailsLoading && <StateMessage title="Loading details" message="Fetching cast, trailer, recommendations, and streaming providers." />}
+        {!detailsLoading && movieDetails && (
+          <div className="space-y-6">
+            <div className="grid gap-6 lg:grid-cols-[240px_1fr]">
+              <div className="overflow-hidden rounded-[28px] border border-white/10 bg-slate-900/80">
+                {movieDetails.poster_path ? <img src={getPosterUrl(movieDetails.poster_path)} alt={movieDetails.title} className="h-full w-full object-cover" /> : <div className="flex min-h-80 items-center justify-center text-sm text-slate-500">Poster not available</div>}
               </div>
-
-              {Array.isArray(details.genres) && details.genres.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {details.genres.map((genre) => (
-                    <span
-                      key={genre.id}
-                      className="rounded-full border border-slate-600 bg-slate-800 px-3 py-1 text-xs text-slate-300"
-                    >
-                      {genre.name}
-                    </span>
-                  ))}
+              <div className="space-y-4">
+                <h3 className="text-4xl font-semibold tracking-[-0.05em] text-slate-50">{movieDetails.title}</h3>
+                <p className="text-sm leading-7 text-slate-300">{movieDetails.overview || 'No overview available for this movie.'}</p>
+                <div className="flex flex-wrap gap-3 text-sm text-slate-200">
+                  <span className="rounded-full border border-white/10 bg-white/5 px-4 py-2">{getReleaseYear(movieDetails.release_date)}</span>
+                  <span className="rounded-full border border-white/10 bg-white/5 px-4 py-2">{toRating(movieDetails.vote_average)} rating</span>
+                  <span className="rounded-full border border-white/10 bg-white/5 px-4 py-2">{formatRuntime(movieDetails.runtime)}</span>
+                  <span className="rounded-full border border-white/10 bg-white/5 px-4 py-2">{formatVoteCount(movieDetails.vote_count)} votes</span>
                 </div>
-              )}
-
-              <p className="text-sm leading-relaxed text-slate-300">
-                {details.overview || 'No overview available for this movie.'}
-              </p>
+                <div className="flex flex-wrap gap-2">
+                  {detailProviders.length > 0 ? detailProviders.map((item) => <span key={item.provider_id} className="rounded-full border border-white/10 bg-slate-950/45 px-4 py-2 text-sm text-slate-100">{item.provider_name}</span>) : <span className="text-sm text-slate-400">No US provider data available.</span>}
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  {trailer && <a href={`https://www.youtube.com/watch?v=${trailer.key}`} target="_blank" rel="noreferrer" className="rounded-full bg-slate-50 px-5 py-3 text-sm font-semibold text-slate-950">Watch trailer</a>}
+                  {movieDetails.watchProviders?.link && <a href={movieDetails.watchProviders.link} target="_blank" rel="noreferrer" className="rounded-full border border-white/10 bg-white/5 px-5 py-3 text-sm font-semibold text-slate-100">Open streaming options</a>}
+                </div>
+              </div>
             </div>
+            {(movieDetails.credits?.cast ?? []).length > 0 && <StateMessage title="Top Cast" message={movieDetails.credits.cast.slice(0, 5).map((person) => `${person.name} as ${person.character}`).join(', ')} />}
           </div>
         )}
       </MovieModal>

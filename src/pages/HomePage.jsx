@@ -8,7 +8,7 @@ import SectionHeader from '../components/SectionHeader'
 import StateMessage from '../components/StateMessage'
 import { MOOD_OPTIONS } from '../constants/moods'
 import useDebounce from '../hooks/useDebounce'
-import { fetchMovieDetails, searchMovies } from '../services/tmdb'
+import { discoverByGenre, fetchMovieDetails, searchMovies } from '../services/tmdb'
 import { formatRuntime, getPosterUrl, getReleaseYear, toRating } from '../utils/movie'
 
 function HomePage() {
@@ -21,6 +21,9 @@ function HomePage() {
   const [movieDetails, setMovieDetails] = useState(null)
   const [isDetailsLoading, setIsDetailsLoading] = useState(false)
   const [detailsError, setDetailsError] = useState('')
+  const [moodMovies, setMoodMovies] = useState([])
+  const [isMoodLoading, setIsMoodLoading] = useState(false)
+  const [moodError, setMoodError] = useState('')
 
   const debouncedQuery = useDebounce(query.trim(), 500)
 
@@ -102,6 +105,54 @@ function HomePage() {
     }
   }, [selectedMovie])
 
+  useEffect(() => {
+    if (!activeMood) {
+      setMoodMovies([])
+      setMoodError('')
+      setIsMoodLoading(false)
+      return
+    }
+
+    const selectedMoodConfig = MOOD_OPTIONS.find((mood) => mood.key === activeMood)
+
+    if (!selectedMoodConfig) {
+      setMoodMovies([])
+      setMoodError('')
+      setIsMoodLoading(false)
+      return
+    }
+
+    let cancelled = false
+
+    async function runMoodDiscover() {
+      try {
+        setIsMoodLoading(true)
+        setMoodError('')
+
+        const data = await discoverByGenre(selectedMoodConfig.genres)
+
+        if (!cancelled) {
+          setMoodMovies(data?.results ?? [])
+        }
+      } catch (requestError) {
+        if (!cancelled) {
+          setMoodError(requestError.message || 'Failed to load mood picks.')
+          setMoodMovies([])
+        }
+      } finally {
+        if (!cancelled) {
+          setIsMoodLoading(false)
+        }
+      }
+    }
+
+    runMoodDiscover()
+
+    return () => {
+      cancelled = true
+    }
+  }, [activeMood])
+
   const handleSearchSubmit = (event) => {
     event.preventDefault()
 
@@ -121,6 +172,7 @@ function HomePage() {
 
   const details = movieDetails ?? selectedMovie
   const detailsPosterUrl = getPosterUrl(details?.poster_path)
+  const activeMoodConfig = MOOD_OPTIONS.find((mood) => mood.key === activeMood)
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-7xl px-4 py-10 sm:px-6 lg:px-10">
@@ -182,6 +234,50 @@ function HomePage() {
                 />
               ))}
             </MovieGrid>
+          )}
+
+          {activeMoodConfig && (
+            <div className="space-y-4 pt-2">
+              <div className="flex flex-col gap-1">
+                <h3 className="text-lg font-semibold text-slate-100">
+                  {activeMoodConfig.label} Picks
+                </h3>
+                <p className="text-sm text-slate-400">{activeMoodConfig.description}</p>
+              </div>
+
+              {isMoodLoading && (
+                <StateMessage
+                  title="Loading mood-based recommendations"
+                  message="Fetching curated picks from TMDb discover..."
+                />
+              )}
+
+              {!isMoodLoading && moodError && (
+                <StateMessage
+                  title="Could not load mood picks"
+                  message={moodError}
+                />
+              )}
+
+              {!isMoodLoading && !moodError && moodMovies.length === 0 && (
+                <StateMessage
+                  title="No mood picks right now"
+                  message="Try another mood button to explore different recommendations."
+                />
+              )}
+
+              {!isMoodLoading && !moodError && moodMovies.length > 0 && (
+                <MovieGrid>
+                  {moodMovies.slice(0, 10).map((movie) => (
+                    <MovieCard
+                      key={`mood-${movie.id}`}
+                      movie={movie}
+                      onSelectMovie={handleSelectMovie}
+                    />
+                  ))}
+                </MovieGrid>
+              )}
+            </div>
           )}
         </div>
       </section>

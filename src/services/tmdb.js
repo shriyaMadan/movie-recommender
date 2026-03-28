@@ -37,3 +37,12 @@ export function searchMovies(query, page = 1) {
 export function fetchMovieDetails(movieId) {
   return request(`/movie/${movieId}`)
 }
+
+export function discoverByGenre(genreIds, page = 1) {
+  return request('/discover/movie', {
+    with_genres: genreIds,
+    sort_by: 'popularity.desc',
+    vote_count_gte: '200',
+    page,
+  })
+}

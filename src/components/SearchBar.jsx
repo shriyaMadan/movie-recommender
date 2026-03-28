@@ -1,4 +1,4 @@
-function SearchBar({ query, onQueryChange, onSubmit }) {
+function SearchBar({ query, onQueryChange, onSubmit, isLoading = false }) {
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-3 sm:flex-row">
       <input
@@ -10,9 +10,10 @@ function SearchBar({ query, onQueryChange, onSubmit }) {
       />
       <button
         type="submit"
+        disabled={isLoading}
         className="rounded-xl bg-brand-500 px-5 py-3 text-sm font-semibold text-white transition hover:bg-brand-400"
       >
-        Search
+        {isLoading ? 'Searching...' : 'Search'}
       </button>
     </form>
   )

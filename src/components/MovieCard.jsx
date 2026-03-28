@@ -24,7 +24,7 @@ function MovieCard({ movie, onSelectMovie }) {
       </div>
 
       <div className="space-y-1 p-3">
-        <h3 className="line-clamp-1 text-sm font-semibold text-slate-100 sm:text-base">
+        <h3 className="truncate text-sm font-semibold text-slate-100 sm:text-base">
           {movie?.title ?? 'Untitled'}
         </h3>
         <div className="flex items-center justify-between text-xs text-slate-400 sm:text-sm">

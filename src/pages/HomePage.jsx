@@ -173,13 +173,14 @@ function HomePage() {
   const details = movieDetails ?? selectedMovie
   const detailsPosterUrl = getPosterUrl(details?.poster_path)
   const activeMoodConfig = MOOD_OPTIONS.find((mood) => mood.key === activeMood)
+  const showSearchGrid = !isLoading && movies.length > 0
 
   return (
     <main className="mx-auto min-h-screen w-full max-w-7xl px-4 py-10 sm:px-6 lg:px-10">
-      <section className="rounded-3xl border border-slate-700/70 bg-slate-900/70 p-6 shadow-2xl backdrop-blur md:p-10">
+      <section className="rounded-3xl border border-slate-700/70 bg-slate-900/70 p-6 shadow-2xl backdrop-blur md:p-8">
         <SectionHeader
           title="CineMood Recommender"
-          subtitle="Hackathon-ready structure complete. Next, we’ll wire TMDb search, details, and recommendations."
+          subtitle="Find films instantly, browse consistent Netflix-style cards, and open rich movie details in one click."
         />
 
         <div className="mt-6 space-y-5">
@@ -224,20 +225,29 @@ function HomePage() {
             />
           )}
 
-          {!isLoading && movies.length > 0 && (
-            <MovieGrid>
-              {movies.map((movie) => (
-                <MovieCard
-                  key={movie.id}
-                  movie={movie}
-                  onSelectMovie={handleSelectMovie}
-                />
-              ))}
-            </MovieGrid>
+          {showSearchGrid && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-semibold text-slate-100">Search Results</h3>
+                <p className="text-xs text-slate-400 sm:text-sm">
+                  {movies.length} movie{movies.length === 1 ? '' : 's'} found
+                </p>
+              </div>
+
+              <MovieGrid>
+                {movies.map((movie) => (
+                  <MovieCard
+                    key={movie.id}
+                    movie={movie}
+                    onSelectMovie={handleSelectMovie}
+                  />
+                ))}
+              </MovieGrid>
+            </div>
           )}
 
           {activeMoodConfig && (
-            <div className="space-y-4 pt-2">
+            <div className="space-y-4 border-t border-slate-700/70 pt-4">
               <div className="flex flex-col gap-1">
                 <h3 className="text-lg font-semibold text-slate-100">
                   {activeMoodConfig.label} Picks
@@ -298,7 +308,7 @@ function HomePage() {
         )}
 
         {!isDetailsLoading && !detailsError && details && (
-          <div className="grid gap-6 md:grid-cols-[220px_1fr]">
+          <div className="grid gap-6 md:grid-cols-[240px_1fr]">
             <div className="overflow-hidden rounded-xl border border-slate-700 bg-slate-800/80">
               {detailsPosterUrl ? (
                 <img
